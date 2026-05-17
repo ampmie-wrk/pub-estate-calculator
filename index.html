@@ -1,0 +1,514 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ระบบช่วยคำนวณการแบ่งมรดก</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- React & ReactDOM -->
+    <script crossorigin src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+    <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+    <!-- Babel for JSX -->
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <!-- Phosphor Icons -->
+    <script src="https://unpkg.com/@phosphor-icons/web"></script>
+    
+    <style>
+        body {
+            font-family: 'Sarabun', 'Inter', sans-serif;
+            background-color: #f3f4f6;
+        }
+        @import url('https://fonts.googleapis.com/css2?family=Sarabun:wght@300;400;500;600;700&display=swap');
+        
+        /* Custom Theme Colors */
+        .text-theme-primary { color: #57a99a; }
+        .bg-theme-primary { background-color: #57a99a; }
+        .border-theme-primary { border-color: #57a99a; }
+        
+        .bg-theme-light { background-color: rgba(87, 169, 154, 0.1); }
+        .text-theme-dark { color: #3d7d71; }
+        .border-theme-light { border-color: rgba(87, 169, 154, 0.3); }
+        .hover-bg-theme-light:hover { background-color: rgba(87, 169, 154, 0.15); }
+        .focus-ring-theme:focus { --tw-ring-color: rgba(87, 169, 154, 0.5); border-color: #57a99a; }
+    </style>
+</head>
+<body>
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useMemo } = React;
+
+        const HEIR_TYPES = [
+            { id: 'spouse_registered', label: 'คู่สมรส (จดทะเบียน)', max: 1, icon: 'ph-heart', level: 1 },
+            { id: 'descendant', label: 'ผู้สืบสันดาน (ลูก หลาน เหลน)', max: 4, icon: 'ph-baby', level: 2 },
+            { id: 'father', label: 'บิดา', max: 1, icon: 'ph-user', level: 3 },
+            { id: 'mother', label: 'มารดา', max: 1, icon: 'ph-user', level: 3 },
+            { id: 'full_sibling', label: 'พี่น้องร่วมบิดามารดาเดียวกัน', max: 4, icon: 'ph-users', level: 4 },
+            { id: 'half_sibling', label: 'พี่น้องร่วมบิดาหรือมารดาเดียวกัน', max: 4, icon: 'ph-users-three', level: 5 },
+            { id: 'grandparent', label: 'ปู่/ย่า/ตา/ยาย', max: 4, icon: 'ph-user-circle', level: 6 },
+            { id: 'uncle_aunt', label: 'ลุง/ป้า/น้า/อา', max: 8, icon: 'ph-users', level: 7 }
+        ];
+
+        function App() {
+            const [assets, setAssets] = useState(0);
+            const [debts, setDebts] = useState(0);
+            const [family, setFamily] = useState(
+                HEIR_TYPES.reduce((acc, type) => ({ ...acc, [type.id]: 0 }), {})
+            );
+
+            const updateFamily = (id, change) => {
+                setFamily(prev => {
+                    const typeDef = HEIR_TYPES.find(t => t.id === id);
+                    const newValue = Math.max(0, Math.min(typeDef.max, prev[id] + change));
+                    return { ...prev, [id]: newValue };
+                });
+            };
+
+            const calculationResult = useMemo(() => {
+                const netAsset = Math.max(0, assets - debts);
+                if (netAsset === 0) return { netAsset: 0, distribution: [] };
+
+                let distribution = [];
+                let remainingAsset = netAsset;
+
+                // Group counts
+                const spouseCount = family.spouse_registered || 0;
+                const descendantCount = family.descendant || 0;
+                const parentCount = (family.father || 0) + (family.mother || 0);
+                const fullSiblingCount = family.full_sibling || 0;
+                const halfSiblingCount = family.half_sibling || 0;
+                const grandparentCount = family.grandparent || 0;
+                const uncleAuntCount = family.uncle_aunt || 0;
+
+                // Rule 1, 3: Spouse + Descendants (+ Parents optionally)
+                if (spouseCount > 0 && descendantCount > 0) {
+                    const totalShares = spouseCount + descendantCount + parentCount;
+                    const sharePerPerson = remainingAsset / totalShares;
+
+                    if (spouseCount > 0) distribution.push({ id: 'spouse_registered', type: 'คู่สมรส (จดทะเบียน)', count: spouseCount, totalAmount: sharePerPerson * spouseCount, perPerson: sharePerPerson });
+                    if (descendantCount > 0) distribution.push({ id: 'descendant', type: 'ผู้สืบสันดาน', count: descendantCount, totalAmount: sharePerPerson * descendantCount, perPerson: sharePerPerson });
+                    if (family.father > 0) distribution.push({ id: 'father', type: 'บิดา', count: 1, totalAmount: sharePerPerson, perPerson: sharePerPerson });
+                    if (family.mother > 0) distribution.push({ id: 'mother', type: 'มารดา', count: 1, totalAmount: sharePerPerson, perPerson: sharePerPerson });
+                }
+                // Rule 2: Spouse + Parents (No Descendants)
+                else if (spouseCount > 0 && parentCount > 0 && descendantCount === 0) {
+                    const spouseTotalShare = remainingAsset * 0.5;
+                    const parentTotalShare = remainingAsset * 0.5;
+                    const parentSharePerPerson = parentTotalShare / parentCount;
+
+                    distribution.push({ id: 'spouse_registered', type: 'คู่สมรส (จดทะเบียน)', count: spouseCount, totalAmount: spouseTotalShare, perPerson: spouseTotalShare / spouseCount });
+                    if (family.father > 0) distribution.push({ id: 'father', type: 'บิดา', count: 1, totalAmount: parentSharePerPerson, perPerson: parentSharePerPerson });
+                    if (family.mother > 0) distribution.push({ id: 'mother', type: 'มารดา', count: 1, totalAmount: parentSharePerPerson, perPerson: parentSharePerPerson });
+                }
+                // Rule 4: Spouse + Full Siblings
+                else if (spouseCount > 0 && fullSiblingCount > 0) {
+                    const spouseTotalShare = remainingAsset * 0.5;
+                    const siblingTotalShare = remainingAsset * 0.5;
+                    
+                    distribution.push({ id: 'spouse_registered', type: 'คู่สมรส (จดทะเบียน)', count: spouseCount, totalAmount: spouseTotalShare, perPerson: spouseTotalShare / spouseCount });
+                    distribution.push({ id: 'full_sibling', type: 'พี่น้องร่วมบิดามารดาเดียวกัน', count: fullSiblingCount, totalAmount: siblingTotalShare, perPerson: siblingTotalShare / fullSiblingCount });
+                }
+                // Rule 5: Spouse + Half Siblings
+                else if (spouseCount > 0 && halfSiblingCount > 0) {
+                    const spouseTotalShare = remainingAsset * (2/3);
+                    const siblingTotalShare = remainingAsset * (1/3);
+
+                    distribution.push({ id: 'spouse_registered', type: 'คู่สมรส (จดทะเบียน)', count: spouseCount, totalAmount: spouseTotalShare, perPerson: spouseTotalShare / spouseCount });
+                    distribution.push({ id: 'half_sibling', type: 'พี่น้องร่วมบิดาหรือมารดาเดียวกัน', count: halfSiblingCount, totalAmount: siblingTotalShare, perPerson: siblingTotalShare / halfSiblingCount });
+                }
+                // Rule 6: Spouse + Grandparents
+                else if (spouseCount > 0 && grandparentCount > 0) {
+                    const spouseTotalShare = remainingAsset * (2/3);
+                    const gpTotalShare = remainingAsset * (1/3);
+                    const gpSharePerPerson = gpTotalShare / grandparentCount;
+
+                    distribution.push({ id: 'spouse_registered', type: 'คู่สมรส (จดทะเบียน)', count: spouseCount, totalAmount: spouseTotalShare, perPerson: spouseTotalShare / spouseCount });
+                    distribution.push({ id: 'grandparent', type: 'ปู่/ย่า/ตา/ยาย', count: grandparentCount, totalAmount: gpTotalShare, perPerson: gpSharePerPerson });
+                }
+                // Rule 7: Spouse + Uncles/Aunts
+                else if (spouseCount > 0 && uncleAuntCount > 0) {
+                    const spouseTotalShare = remainingAsset * (2/3);
+                    const uaTotalShare = remainingAsset * (1/3);
+                    const uaSharePerPerson = uaTotalShare / uncleAuntCount;
+
+                    distribution.push({ id: 'spouse_registered', type: 'คู่สมรส (จดทะเบียน)', count: spouseCount, totalAmount: spouseTotalShare, perPerson: spouseTotalShare / spouseCount });
+                    distribution.push({ id: 'uncle_aunt', type: 'ลุง/ป้า/น้า/อา', count: uncleAuntCount, totalAmount: uaTotalShare, perPerson: uaSharePerPerson });
+                }
+                // Fallback: Only Spouse
+                else if (spouseCount > 0) {
+                     distribution.push({ id: 'spouse_registered', type: 'คู่สมรส (จดทะเบียน)', count: spouseCount, totalAmount: remainingAsset, perPerson: remainingAsset / spouseCount });
+                }
+                // Fallback: No Spouse, but others exist
+                else if (spouseCount === 0) {
+                     if (descendantCount > 0 || parentCount > 0) {
+                         const totalShares = descendantCount + parentCount;
+                         const sharePerPerson = remainingAsset / totalShares;
+                         
+                         if (descendantCount > 0) {
+                             distribution.push({ id: 'descendant', type: 'ผู้สืบสันดาน', count: descendantCount, totalAmount: sharePerPerson * descendantCount, perPerson: sharePerPerson });
+                         }
+                         if (family.father > 0) {
+                             distribution.push({ id: 'father', type: 'บิดา', count: 1, totalAmount: sharePerPerson, perPerson: sharePerPerson });
+                         }
+                         if (family.mother > 0) {
+                             distribution.push({ id: 'mother', type: 'มารดา', count: 1, totalAmount: sharePerPerson, perPerson: sharePerPerson });
+                         }
+                     } else if (fullSiblingCount > 0) {
+                          distribution.push({ id: 'full_sibling', type: 'พี่น้องร่วมบิดามารดาเดียวกัน', count: fullSiblingCount, totalAmount: remainingAsset, perPerson: remainingAsset / fullSiblingCount });
+                     } else if (halfSiblingCount > 0) {
+                          distribution.push({ id: 'half_sibling', type: 'พี่น้องร่วมบิดาหรือมารดาเดียวกัน', count: halfSiblingCount, totalAmount: remainingAsset, perPerson: remainingAsset / halfSiblingCount });
+                     } else if (grandparentCount > 0) {
+                          distribution.push({ id: 'grandparent', type: 'ปู่/ย่า/ตา/ยาย', count: grandparentCount, totalAmount: remainingAsset, perPerson: remainingAsset / grandparentCount });
+                     } else if (uncleAuntCount > 0) {
+                          distribution.push({ id: 'uncle_aunt', type: 'ลุง/ป้า/น้า/อา', count: uncleAuntCount, totalAmount: remainingAsset, perPerson: remainingAsset / uncleAuntCount });
+                     }
+                }
+
+                return { netAsset, distribution };
+            }, [assets, debts, family]);
+
+            const formatCurrency = (num) => {
+                return new Intl.NumberFormat('th-TH', { style: 'currency', currency: 'THB' }).format(num);
+            };
+
+            const exportToCSV = () => {
+                if (!calculationResult || calculationResult.distribution.length === 0) return;
+
+                // เพิ่ม BOM เพื่อให้ Excel อ่านภาษาไทยได้ถูกต้อง
+                const BOM = '\uFEFF';
+                let csvContent = BOM + "ประเภททายาท,จำนวน (คน),สัดส่วนต่อคน (%),ได้รับต่อคน (บาท),รวมทั้งหมด (บาท)\n";
+                
+                calculationResult.distribution.forEach(item => {
+                    const percentPerPerson = ((item.perPerson / calculationResult.netAsset) * 100);
+                    const percentStr = percentPerPerson % 1 === 0 ? percentPerPerson : percentPerPerson.toFixed(4).replace(/\.?0+$/, ''); // ลบเลข 0 ส่วนเกิน
+                    csvContent += `"${item.type}",${item.count},${percentStr}%,${item.perPerson.toFixed(2)},${item.totalAmount.toFixed(2)}\n`;
+                });
+
+                const totalAmount = calculationResult.distribution.reduce((sum, item) => sum + item.totalAmount, 0);
+                csvContent += `รวมมรดกที่จัดสรรแล้ว,,,,${totalAmount.toFixed(2)}\n`;
+
+                const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+                const link = document.createElement("a");
+                const url = URL.createObjectURL(blob);
+                link.setAttribute("href", url);
+                link.setAttribute("download", "inheritance_distribution.csv");
+                link.style.visibility = 'hidden';
+                document.body.appendChild(link);
+                link.click();
+                document.body.removeChild(link);
+            };
+
+            return (
+                <div className="min-h-screen p-4 md:p-8 flex justify-center">
+                    <div className="max-w-5xl w-full grid grid-cols-1 lg:grid-cols-12 gap-6">
+                        
+                        {/* Header */}
+                        <div className="lg:col-span-12 mb-4 text-center bg-white p-6 rounded-2xl shadow-sm border border-gray-100 flex flex-col items-center justify-center">
+                            <img src="bb-logo.jpg" alt="BudgetBrews Logo" className="h-20 mb-4 rounded-xl object-contain" />
+                            <h1 className="text-3xl font-bold text-gray-800 mb-2 flex items-center justify-center gap-2">
+                                <i className="ph ph-scales text-4xl text-theme-primary"></i>
+                                ระบบช่วยคำนวณการแบ่งมรดก
+                            </h1>
+                            <p className="text-gray-500">จำลองการแบ่งทรัพย์สินตามหลักทายาทโดยธรรม</p>
+                        </div>
+
+                        {/* Left Column: Inputs */}
+                        <div className="lg:col-span-5 space-y-6">
+                            
+                            {/* Assets & Debts */}
+                            <div className="bg-white p-6 rounded-2xl shadow-sm border border-gray-100">
+                                <h2 className="text-xl font-semibold mb-4 text-gray-800 border-b pb-2 flex items-center gap-2">
+                                    <i className="ph ph-money text-theme-primary"></i>
+                                    ข้อมูลทรัพย์สิน
+                                </h2>
+                                <div className="space-y-4">
+                                    <div>
+                                        <label className="block text-sm font-medium text-gray-700 mb-1">มูลค่ากองมรดก (บาท)</label>
+                                        <input 
+                                            type="number" 
+                                            min="0"
+                                            value={assets || ''}
+                                            onChange={(e) => setAssets(Number(e.target.value))}
+                                            className="w-full px-4 py-2 rounded-lg border border-gray-300 focus:outline-none focus:ring-2 focus-ring-theme transition-shadow"
+                                            placeholder="ระบุมูลค่าทรัพย์สินทั้งหมด..."
+                                        />
+                                    </div>
+                                    <div>
+                                        <label className="block text-sm font-medium text-gray-700 mb-1">มูลค่าหนี้สิน (บาท)</label>
+                                        <input 
+                                            type="number" 
+                                            min="0"
+                                            value={debts || ''}
+                                            onChange={(e) => setDebts(Number(e.target.value))}
+                                            className="w-full px-4 py-2 rounded-lg border border-gray-300 focus:outline-none focus:ring-2 focus:ring-red-500 focus:border-red-500 transition-shadow"
+                                            placeholder="ระบุมูลค่าหนี้สิน..."
+                                        />
+                                    </div>
+                                    
+                                    <div className={`p-4 rounded-xl mt-4 ${calculationResult.netAsset > 0 ? 'bg-theme-light border border-theme-light' : 'bg-gray-50 border border-gray-200'}`}>
+                                        <div className="text-sm text-gray-600 mb-1">มรดกสุทธิ (นำไปแบ่ง)</div>
+                                        <div className={`text-2xl font-bold ${calculationResult.netAsset > 0 ? 'text-theme-dark' : 'text-gray-700'}`}>
+                                            {formatCurrency(calculationResult.netAsset)}
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+
+                            {/* Family Selector */}
+                            <div className="bg-white p-6 rounded-2xl shadow-sm border border-gray-100">
+                                <h2 className="text-xl font-semibold mb-4 text-gray-800 border-b pb-2 flex items-center gap-2">
+                                    <i className="ph ph-users-three text-theme-primary"></i>
+                                    ระบุสมาชิกครอบครัว (ผู้มีชีวิตอยู่)
+                                </h2>
+                                <div className="space-y-3 max-h-[500px] overflow-y-auto pr-2 custom-scrollbar">
+                                    {HEIR_TYPES.map((type) => (
+                                        <div key={type.id} className="flex items-center justify-between p-3 rounded-xl bg-gray-50 border border-gray-100 hover:border-theme-light transition-colors">
+                                            <div className="flex items-center gap-3">
+                                                <div className="w-8 h-8 rounded-full bg-theme-light text-theme-primary flex items-center justify-center">
+                                                    <i className={`ph ${type.icon} text-lg`}></i>
+                                                </div>
+                                                <span className="font-medium text-gray-700 text-sm md:text-base">{type.label}</span>
+                                            </div>
+                                            <div className="flex items-center gap-2">
+                                                <button 
+                                                    onClick={() => updateFamily(type.id, -1)}
+                                                    disabled={family[type.id] === 0}
+                                                    className="w-8 h-8 flex items-center justify-center rounded-full bg-white border border-gray-200 text-gray-500 hover:bg-gray-100 disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+                                                >
+                                                    <i className="ph ph-minus"></i>
+                                                </button>
+                                                <span className="w-6 text-center font-semibold text-gray-800">{family[type.id]}</span>
+                                                <button 
+                                                    onClick={() => updateFamily(type.id, 1)}
+                                                    disabled={family[type.id] >= type.max}
+                                                    className="w-8 h-8 flex items-center justify-center rounded-full bg-theme-light border border-theme-light text-theme-primary hover-bg-theme-light disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+                                                >
+                                                    <i className="ph ph-plus"></i>
+                                                </button>
+                                            </div>
+                                        </div>
+                                    ))}
+                                </div>
+                            </div>
+                        </div>
+
+                        {/* Right Column: Results & Tree */}
+                        <div className="lg:col-span-7 space-y-6">
+                            
+                            {/* Summary Tree */}
+                            <div className="bg-white p-6 rounded-2xl shadow-sm border border-gray-100">
+                                <h2 className="text-xl font-semibold mb-4 text-gray-800 border-b pb-2 flex items-center gap-2">
+                                    <i className="ph ph-tree-structure text-theme-primary"></i>
+                                    สรุปผู้มีสิทธิรับมรดกเบื้องต้น
+                                </h2>
+                                <div className="flex flex-col gap-3">
+                                    {Object.entries(family).filter(([k, v]) => v > 0).length === 0 ? (
+                                        <div className="text-gray-400 italic py-4 w-full text-center">ยังไม่ได้ระบุสมาชิกครอบครัว</div>
+                                    ) : (
+                                        HEIR_TYPES
+                                            .filter(t => family[t.id] > 0)
+                                            .sort((a, b) => a.level - b.level)
+                                            .map((typeDef) => {
+                                                const isReceiving = calculationResult.distribution.some(d => d.id === typeDef.id);
+                                                return (
+                                                    <div key={typeDef.id} className={`flex items-center justify-between p-3 rounded-xl border transition-all duration-300 ${isReceiving ? 'bg-theme-light border-theme-primary shadow-sm' : 'bg-gray-50 border-gray-200 opacity-60'}`}>
+                                                        <div className="flex items-center gap-3">
+                                                            <div className={`w-8 h-8 rounded-full flex items-center justify-center ${isReceiving ? 'bg-theme-light text-theme-dark' : 'bg-gray-200 text-gray-500'}`}>
+                                                                <i className={`ph ${typeDef.icon} text-lg`}></i>
+                                                            </div>
+                                                            <span className={`font-medium ${isReceiving ? 'text-theme-dark' : 'text-gray-500'}`}>{typeDef.label}</span>
+                                                            {isReceiving && <span className="text-[10px] bg-theme-primary text-white px-2 py-0.5 rounded-full font-bold tracking-wide uppercase">ได้รับมรดก</span>}
+                                                        </div>
+                                                        <div className={`w-8 h-8 flex items-center justify-center rounded-full font-bold ${isReceiving ? 'bg-theme-light text-theme-dark' : 'bg-gray-200 text-gray-500'}`}>
+                                                            {family[typeDef.id]}
+                                                        </div>
+                                                    </div>
+                                                );
+                                            })
+                                    )}
+                                </div>
+                            </div>
+
+                            {/* Distribution Table */}
+                            <div className="bg-white p-6 rounded-2xl shadow-sm border border-gray-100">
+                                <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center mb-4 border-b pb-2 gap-3">
+                                    <h2 className="text-xl font-semibold text-gray-800 flex items-center gap-2">
+                                        <i className="ph ph-chart-pie-slice text-theme-primary"></i>
+                                        ตารางแจกแจงมรดก
+                                    </h2>
+                                    <button 
+                                        onClick={exportToCSV}
+                                        disabled={calculationResult.netAsset === 0 || calculationResult.distribution.length === 0}
+                                        className="flex items-center gap-2 px-4 py-2 bg-theme-primary text-white text-sm font-medium rounded-lg hover:bg-[#3d7d71] transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                                    >
+                                        <i className="ph ph-download-simple text-lg"></i>
+                                        Export CSV
+                                    </button>
+                                </div>
+                                
+                                {calculationResult.netAsset === 0 ? (
+                                    <div className="text-center py-8 bg-gray-50 rounded-xl border border-dashed border-gray-300">
+                                        <i className="ph ph-warning-circle text-4xl text-gray-400 mb-2"></i>
+                                        <p className="text-gray-500">ไม่มีมรดกสุทธิให้แบ่ง (ทรัพย์สินน้อยกว่าหรือเท่ากับหนี้สิน)</p>
+                                    </div>
+                                ) : calculationResult.distribution.length === 0 ? (
+                                    <div className="text-center py-8 bg-gray-50 rounded-xl border border-dashed border-gray-300">
+                                        <i className="ph ph-users-slash text-4xl text-gray-400 mb-2"></i>
+                                        <p className="text-gray-500">กรุณาระบุทายาทที่มีสิทธิรับมรดก</p>
+                                    </div>
+                                ) : (
+                                    <div className="overflow-x-auto">
+                                        <table className="w-full text-left border-collapse">
+                                            <thead>
+                                                <tr className="bg-gray-50 text-gray-600 text-sm border-b-2 border-gray-200">
+                                                    <th className="py-3 px-4 font-semibold rounded-tl-xl whitespace-nowrap">ประเภททายาท</th>
+                                                    <th className="py-3 px-4 font-semibold text-center whitespace-nowrap">จำนวน (คน)</th>
+                                                    <th className="py-3 px-4 font-semibold text-center whitespace-nowrap">สัดส่วน/คน (%)</th>
+                                                    <th className="py-3 px-4 font-semibold text-right whitespace-nowrap">ได้รับต่อคน</th>
+                                                    <th className="py-3 px-4 font-semibold text-right rounded-tr-xl whitespace-nowrap">รวมทั้งหมด</th>
+                                                </tr>
+                                            </thead>
+                                            <tbody className="divide-y divide-gray-100">
+                                                {calculationResult.distribution.map((item, idx) => {
+                                                    const percentPerPerson = ((item.perPerson / calculationResult.netAsset) * 100);
+                                                    return (
+                                                        <tr key={idx} className="hover:bg-gray-50 transition-colors">
+                                                            <td className="py-4 px-4">
+                                                                <div className="font-medium text-gray-800">{item.type}</div>
+                                                                {item.note && <div className="text-xs text-red-500 mt-1">{item.note}</div>}
+                                                            </td>
+                                                            <td className="py-4 px-4 text-center font-medium text-gray-600">
+                                                                {item.count}
+                                                            </td>
+                                                            <td className="py-4 px-4 text-center text-gray-600 font-medium bg-gray-50/50">
+                                                                {percentPerPerson % 1 === 0 ? percentPerPerson : percentPerPerson.toFixed(2)}%
+                                                            </td>
+                                                            <td className="py-4 px-4 text-right text-theme-primary font-medium whitespace-nowrap">
+                                                                {formatCurrency(item.perPerson)}
+                                                            </td>
+                                                            <td className="py-4 px-4 text-right text-theme-dark font-bold whitespace-nowrap">
+                                                                {formatCurrency(item.totalAmount)}
+                                                            </td>
+                                                        </tr>
+                                                    );
+                                                })}
+                                            </tbody>
+                                            <tfoot>
+                                                <tr className="bg-theme-light border-t-2 border-theme-light">
+                                                    <td colSpan="4" className="py-3 px-4 font-bold text-theme-dark text-right rounded-bl-xl">
+                                                        รวมมรดกที่จัดสรรแล้ว
+                                                    </td>
+                                                    <td className="py-3 px-4 font-bold text-theme-dark text-right rounded-br-xl whitespace-nowrap">
+                                                        {formatCurrency(
+                                                            calculationResult.distribution.reduce((sum, item) => sum + item.totalAmount, 0)
+                                                        )}
+                                                    </td>
+                                                </tr>
+                                            </tfoot>
+                                        </table>
+                                        
+                                        <div className="mt-4 p-4 bg-theme-light text-theme-dark rounded-xl text-sm border border-theme-light flex gap-3 items-start">
+                                            <i className="ph ph-info text-xl mt-0.5 text-theme-primary shrink-0"></i>
+                                            <p>
+                                                <strong>หมายเหตุ:</strong> การคำนวณนี้เป็นเพียงการจำลองเบื้องต้นตามหลักกฎหมายทายาทโดยธรรม (ไม่ได้คำนวณกรณีมีพินัยกรรม) และไม่ได้นำเรื่อง "สินสมรส" มาหักออกก่อน หากผู้ตายมีคู่สมรส ปกติจะต้องแบ่งสินสมรสออกครึ่งหนึ่งให้คู่สมรสที่ยังมีชีวิตอยู่ก่อน ส่วนที่เหลือจึงจะตกเป็น "มรดก" เพื่อนำมาแบ่งตามตารางนี้
+                                            </p>
+                                        </div>
+                                    </div>
+                                )}
+                            </div>
+                        </div>
+
+                        {/* New Section: Wealth Transfer Alternatives */}
+                        <div className="lg:col-span-12 space-y-6 mt-4">
+                            <div className="bg-white p-6 md:p-8 rounded-2xl shadow-sm border border-gray-100">
+                                <h2 className="text-2xl font-bold mb-6 text-gray-800 border-b pb-4 flex items-center gap-3">
+                                    <i className="ph ph-lightbulb text-3xl text-theme-primary"></i>
+                                    ทางเลือกแนะนำในการส่งต่อความมั่งคั่ง
+                                </h2>
+                                
+                                <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mb-8">
+                                    {/* Option 1 */}
+                                    <div className="bg-gray-50 rounded-xl p-6 border border-gray-100 hover:border-theme-light transition-colors">
+                                        <div className="flex items-center gap-3 mb-3">
+                                            <div className="w-10 h-10 rounded-full bg-theme-light text-theme-primary flex items-center justify-center">
+                                                <i className="ph ph-scroll text-xl"></i>
+                                            </div>
+                                            <h3 className="text-lg font-bold text-gray-800">1. การทำพินัยกรรม</h3>
+                                        </div>
+                                        <p className="text-gray-600 text-sm leading-relaxed">
+                                            พินัยกรรมสามารถทำได้หลายรูปแบบ เช่น แบบเขียนเองทั้งฉบับ, แบบธรรมดา (มีพยาน), หรือทำเป็นเอกสารฝ่ายเมือง (ทำที่ว่าการอำเภอ)
+                                            <br/><br/>
+                                            <strong className="text-red-500">ข้อควรระวัง:</strong> ต้องปฏิบัติตามแบบฟอร์มและเงื่อนไขที่กฎหมายกำหนดอย่างเคร่งครัด (เช่น จำนวนพยาน, ผู้รับมรดกหรือคู่สมรสจะเป็นพยานไม่ได้) หากทำผิดพลาดอาจส่งผลให้พินัยกรรมฉบับนั้นตกเป็นโมฆะได้
+                                        </p>
+                                    </div>
+
+                                    {/* Option 2 */}
+                                    <div className="bg-theme-light border border-theme-primary/30 rounded-xl p-6">
+                                        <div className="flex items-center gap-3 mb-3">
+                                            <div className="w-10 h-10 rounded-full bg-theme-primary text-white flex items-center justify-center">
+                                                <i className="ph ph-shield-check text-xl"></i>
+                                            </div>
+                                            <h3 className="text-lg font-bold text-theme-dark">2. การทำประกันชีวิต</h3>
+                                        </div>
+                                        <p className="text-gray-700 text-sm leading-relaxed">
+                                            การระบุชื่อ <strong>"ผู้รับประโยชน์"</strong> ในกรมธรรม์ประกันชีวิตมีข้อดีกว่าการรอแบ่งมรดกคือ เงินสินไหมมรณกรรม <strong>ไม่ถือเป็นกองมรดก</strong> 
+                                            <br/><br/>
+                                            ทำให้ไม่ต้องรอขั้นตอนการพิจารณาของศาลเพื่อตั้งผู้จัดการมรดก ไม่เสี่ยงต่อการถูกฟ้องร้องแบ่งสัดส่วน และเงินจะถูกส่งตรงถึงคนที่คุณรักอย่างรวดเร็วและแน่นอนตามที่คุณระบุไว้
+                                        </p>
+                                    </div>
+                                </div>
+
+                                {/* CTA */}
+                                <div className="text-center bg-gray-50 p-6 rounded-xl border border-gray-200">
+                                    <p className="text-gray-700 font-medium mb-4">
+                                        หากท่านสนใจรับคำปรึกษาเพื่อใช้ "ประกันชีวิต" เป็นเครื่องมือในการส่งต่อความมั่งคั่ง
+                                    </p>
+                                    <a 
+                                        href="https://budgetbrews.short.gy/estate-contact" 
+                                        target="_blank" 
+                                        rel="noopener noreferrer"
+                                        className="inline-flex items-center gap-2 px-6 py-3 bg-theme-primary text-white font-semibold rounded-lg hover:bg-[#3d7d71] transition-colors shadow-sm hover:shadow"
+                                    >
+                                        <i className="ph ph-pencil-simple-line text-xl"></i>
+                                        กรอกแบบฟอร์มเพื่อรับคำปรึกษา
+                                    </a>
+                                </div>
+                            </div>
+                        </div>
+
+                        {/* Footer */}
+                        <div className="lg:col-span-12 text-center pt-2 pb-4">
+                            <p className="text-sm text-gray-400 font-medium">
+                                &copy; 2026 BudgetBrews. All rights reserved.
+                            </p>
+                        </div>
+
+                    </div>
+                </div>
+            );
+        }
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+    
+    <style>
+        /* Custom Scrollbar for better UI */
+        .custom-scrollbar::-webkit-scrollbar {
+            width: 6px;
+        }
+        .custom-scrollbar::-webkit-scrollbar-track {
+            background: #f1f1f1; 
+            border-radius: 4px;
+        }
+        .custom-scrollbar::-webkit-scrollbar-thumb {
+            background: #cbd5e1; 
+            border-radius: 4px;
+        }
+        .custom-scrollbar::-webkit-scrollbar-thumb:hover {
+            background: #94a3b8; 
+        }
+    </style>
+</body>
+</html>
